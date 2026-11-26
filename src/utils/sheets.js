@@ -1,4 +1,4 @@
-import { google } from "googleapis";
+import { sheets as sheetsApi, auth as googleAuth } from "@googleapis/sheets";
 import { config } from "../config.js";
 
 const SHEET_COLUMNS = [
@@ -52,12 +52,12 @@ const getSheetsClient = async () => {
   if (sheetsClient) return sheetsClient;
 
   try {
-    const auth = new google.auth.GoogleAuth({
+    const auth = new googleAuth.GoogleAuth({
       keyFile: config.google.credentialsPath || undefined,
       scopes: ["https://www.googleapis.com/auth/spreadsheets"],
     });
     const authClient = await auth.getClient();
-    sheetsClient = google.sheets({ version: "v4", auth: authClient });
+    sheetsClient = sheetsApi({ version: "v4", auth: authClient });
     return sheetsClient;
   } catch (err) {
     throw new Error(`Failed to init Sheets client: ${err?.message ?? err}`);

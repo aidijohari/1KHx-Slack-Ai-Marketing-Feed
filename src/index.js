@@ -11,6 +11,7 @@ import { htmlToText } from 'html-to-text';
 import { fetchPostedArticles, appendPostedArticles } from "./utils/sheets.js";
 import { DateTime } from "luxon";
 import fs from "fs";
+import { pathToFileURL } from "url";
 
 const slackToken = config.slack.token;
 const channelId = config.slack.channelId;
@@ -281,9 +282,39 @@ const normalizeUrl = (url) =>
     .replace(/\/$/, "")
     .toLowerCase();
 
-async function run() {
+// Posting slots (MYT, weekdays). Used to stop a second host posting into a slot that another
+// host (for example the old droplet, if it comes back) has already filled.
+const SLOT_ZONE = "Asia/Kuala_Lumpur";
+const SLOT_HOURS = [7, 9, 12, 13];
+
+const currentSlotStart = (now = DateTime.now().setZone(SLOT_ZONE)) => {
+  const hour = [...SLOT_HOURS].reverse().find((h) => now.hour >= h);
+  return hour === undefined ? null : now.set({ hour, minute: 0, second: 0, millisecond: 0 });
+};
+
+let ownBotId;
+// True if this bot already has a top-level feed post in the channel since the current slot began.
+async function slotAlreadyPosted() {
+  const slotStart = currentSlotStart();
+  if (!slotStart) return false;
+  ownBotId ??= (await slackClient.auth.test()).bot_id;
+  const res = await slackClient.conversations.history({
+    channel: channelId,
+    oldest: String(Math.floor(slotStart.toSeconds())),
+    limit: 50,
+  });
+  const hit = (res.messages || []).find(
+    (m) => m.bot_id === ownBotId && m.username === config.slack.botName && (!m.thread_ts || m.thread_ts === m.ts)
+  );
+  if (hit) console.log(`Slot ${slotStart.toFormat("HH:mm")} MYT already has a post (ts ${hit.ts}); skipping.`);
+  return Boolean(hit);
+}
+
+export async function run() {
   let hasError = false;
   try {
+    if (await slotAlreadyPosted()) return 0;
+
     let dedupeEnabled = true;
     let postedUrls = new Set();
 
@@ -345,6 +376,13 @@ async function run() {
       if (dedupeEnabled && urlKey && postedUrls.has(urlKey)) {
         console.log("Skipping already-posted article: ", article.articleTitle || article.articleUrl);
         continue;
+      }
+
+      // A run takes a few minutes, so check again right before posting.
+      if (await slotAlreadyPosted()) return 0;
+      if (process.env.DRY_RUN === "1") {
+        console.log(`DRY_RUN: would post "${article.articleTitle}" (${article.articleUrl}) to ${channelId}`);
+        return 0;
       }
 
       const res = await postToSlack(article);
@@ -532,6 +570,9 @@ async function postToSlack(a) {
   }
 }
 
-const exitCode = await run();
-// Force deterministic shutdown for cron/lock-file workflows.
-process.exit(exitCode);
+// Run directly (cron, npm start). On Lambda, src/lambda.js imports run() instead.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const exitCode = await run();
+  // Force deterministic shutdown for cron/lock-file workflows.
+  process.exit(exitCode);
+}

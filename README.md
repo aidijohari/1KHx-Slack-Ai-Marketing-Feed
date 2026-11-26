@@ -23,6 +23,10 @@ Fetches marketing/AI/automation articles, scores them with GPT, and posts the to
 - Cron ping log: `/opt/1khx-marketing-slack-bot/logs/cron-ping.log` (rotated to 14 lines).
 
 ## Production details
+
+Production runs on AWS Lambda since 2026-11-26; see `infra/README.md`. The droplet details below are historical (the droplet went offline on 2026-11-25).
+
+### Old droplet (offline)
 - Host: `170.64.159.17`
 - User: `app`
 - App location: `/opt/1khx-marketing-slack-bot`
